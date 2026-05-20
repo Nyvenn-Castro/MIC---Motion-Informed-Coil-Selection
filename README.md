@@ -1,5 +1,12 @@
 # MIC - Motion Informed Coil Selection
-This repository contains the MIC method developed for both ISMRM abstract and paper submission
+This repository contains the MIC method developed for both ISMRM abstract and paper submission.
+
+Code is in a "work in progress" stage and will be updated with the paper submission. 
+demo jupyter notebook in the works. 
+
+Data needs to be in format - k-space -> (coil dimension, ..., all other dimensions)
+
+documentation 80% complete as some comments are still in Portuguese. 
 
 
 
