@@ -1,12 +1,12 @@
 """MIC: Motion-Informed Coil selection for dynamic MRI.
 
-Author: Nyvenn Alves de Castro, 2026. Numpy only. Run `python MIC.py` for a
+Author: Nyvenn Alves de Castro, 2024-2026. Numpy only. Run `python MIC.py` for a
 synthetic example.
 
 Input: pre-whitened multi-coil k-space (n_coils, n_samples, n_arms, n_reps),
-acquired rep-major with the arm index inner (t = rep * n_arms + arm), the same
-arm set in every repetition, and every arm starting at the k-space centre
-(spiral-out, radial or a Cartesian centre line). Only the first samples of each
+acquired with the arm index inner (t = rep * n_arms + arm), the same
+arm set in every repetition, and every arm starting at the k-space center
+(spiral-out, radial or a Cartesian center line). Only the first samples of each
 arm are read, so the array may hold just those. The trajectory is
 (2, n_samples, n_arms) with the k-space edge of a `matrix`-pixel image at
 radius 0.5 (the mri-nufft convention).
@@ -21,13 +21,16 @@ Method (one section of helpers.py per step):
   5. Score every coil by the in-band power the other coils explain, out of
      sample: how much of the shared motion signal the coil sees.
   6. Keep the n coils with the highest score.
+
+
+  Code was refactored with Claude Opus 5.5.
 """
 import numpy as np
 
 try:
-    from . import helpers                    # inside a package (production pipeline)
+    from . import helpers                    # all helper functions, comes from a bigger codebase
 except ImportError:
-    import helpers                           # standalone, next to this file
+    import helpers                           # standalone, next to this file for publication purposes
 
 __all__ = ["centre_spectrum", "score", "mic"]
 
@@ -38,6 +41,8 @@ __all__ = ["centre_spectrum", "score", "mic"]
 
 def centre_spectrum(kspace, traj, tr_s, matrix, band=(1.5, 10.0), r0_dk=2.0, skip_frac=0.1):
     """Motion-band spectrum of the k-space centre signal.
+
+    This is where the magic happens. :)
 
     Args:
         kspace: Whitened k-space (n_coils, n_samples, n_arms, n_reps).
@@ -116,13 +121,13 @@ def mic(kspace, traj, tr_s, matrix, n, **kwargs):
 
 
 # ==============================================================================
-# Example
+# Example for MRM submission
 # ==============================================================================
 
 if __name__ == "__main__":
     kspace, traj, tr, matrix, truth = helpers.synthetic_scan()
-    print("coils by share of sensitivity on the tongue:", np.argsort(truth)[::-1][:4].tolist())
-    _, info = mic(kspace, traj, tr, matrix, n=4)
+    print("coils by share of sensitivity on the tongue:", np.argsort(truth)[::-1][:7].tolist())
+    _, info = mic(kspace, traj, tr, matrix, n=7)
     print("MIC keeps                                   :", info["kept"])
 
     # a spurious channel (R1.3): the coil that sees the tongue least gets RF spikes
