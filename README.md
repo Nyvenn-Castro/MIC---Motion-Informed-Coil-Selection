@@ -21,7 +21,12 @@ in [`old_version/`](old_version/), so the changes can be compared line by line.
 ## Usage
 
 ```python
+import numpy as np
 from MIC import mic
+
+# pre-whitening with the noise scan: noise (n_coils, n_noise_samples)
+L = np.linalg.cholesky(np.cov(noise))
+kspace = np.linalg.solve(L, kspace.reshape(len(L), -1)).reshape(kspace.shape)
 
 # kspace: pre-whitened, (n_coils, n_samples, n_arms, n_reps), repetition outer, arm inner
 # traj:   (2, n_samples, n_arms), k-space edge of a `matrix`-pixel image at radius 0.5
