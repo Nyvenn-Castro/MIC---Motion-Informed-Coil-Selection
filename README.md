@@ -1,80 +1,76 @@
-# MIC: Motion-Informed Coil selection for speech MRI
+# MIC: Motion-Informed Coil selection
 
-MIC picks the receiver channels that "see" the moving articulators (the lips,
-tongue, velum and larynx). It ranks every channel by how strongly its k-space
-**phase** varies with articulatory motion. It needs no navigator, no trigger
-and no anatomical prior, and it runs as a preprocessing step before any
-non-Cartesian SENSE reconstruction.
+MIC finds the receive channels that see the moving anatomy in real-time MRI
+(the articulators in speech MRI) using only the multi-coil k-space, and keeps
+those physical channels. It needs no ROI, no navigator, no trigger and no
+image reconstruction, so it runs as a pre-processing step before any
+reconstruction.
 
-## Why
-Head/neck arrays have 20 to 64 channels. Coil compression (PCA, SVD, GCC) and
-energy-based selection keep the channels with the most **signal energy**. In
-speech MRI, those are mostly the channels over the skull and the brain, which do
-not move. Their static signal then dominates the vocal tract and adds spiral
-aliasing. MIC keeps the channels with the most **motion** instead.
+This is the version after the review of the journal manuscript. The version
+cited by the submitted manuscript and the ISMRM 2026 abstract is kept unchanged
+in [`old_version/`](old_version/), so the changes can be compared line by line.
 
-## How it works
-1. **Pre-whiten** the k-space using the noise pre-scan, so that correlated noise does not look like variance.
-2. Take the **wrapped phase** of every sample, flatten space x time, and mean-centre each channel.
-   The phase is not unwrapped on purpose. Slow field drift spreads evenly over all
-   channels, while fast articulatory phase changes survive. In effect, the wrapped
-   phase acts as a temporal high-pass filter.
-3. **PCA (SVD)** of that matrix. The motion score of channel c is `M_c = sum_j |V_jc|` over the leading components.
-4. The highest-scoring channel becomes the reference. Every channel is correlated with it (`r_c`).
-5. **Selection:**
-   * **top-k mode:** keep the k channels with the highest |r_c|.
-   * **automatic mode:** keep the channels above a percentile of M_c whose |r_c| is above the mean.
+## Files
 
-The extra cost over energy-based compression is negligible: a phase extraction
-and an Nc x Nc correlation.
-
-## Results (journal manuscript, under review)
-The study scanned four volunteers on a 0.55 T system (20-channel coil) and on a
-3 T system (64-channel coil), for 20 scans of real-time spiral speech MRI (reading,
-picture description, free speech). MIC was compared with PCA, SVD, GCC,
-energy-based selection and coil sketching at 2, 4, 6 and 8 channels.
-
-* MIC had the **highest articulatory selectivity** at every channel count.
-  At N = 4 to 6 it was significantly above the energy-based and compression
-  baselines (Holm-corrected p < 0.05 to 0.001), and comparable to coil sketching.
-* MIC had the **highest motion specificity**, above every baseline including coil sketching, at N = 4 to 6.
-* The results were consistent across field strengths, coils and speech tasks, with **no reconstruction overhead**.
-* MIC is **deterministic**, whereas coil sketching changes with the random seed.
+| File | What it is |
+|---|---|
+| `MIC.py` | the method (`mic`, `centre_spectrum`, `score`), and a synthetic example when run as a script |
+| `helpers.py` | one section per step of the method |
+| `old_version/` | MIC v1, as submitted |
 
 ## Usage
-```python
-from MIC_Motion_Informed_Coil_Selection import MIC_Coil_Selection
 
-# kspace: pre-whitened, shape (n_coils, n_samples, n_interleaves, n_repetitions)
-mic = MIC_Coil_Selection(kspace, top_k=4)          # or top_k=None for automatic selection
-result = mic.run()
-coils = result["mobile_coils_phase"]               # selected channels (phase PCA, as in the paper)
-kspace_reduced = kspace[coils]
+```python
+from MIC import mic
+
+# kspace: pre-whitened, (n_coils, n_samples, n_arms, n_reps), repetition outer, arm inner
+# traj:   (2, n_samples, n_arms), k-space edge of a `matrix`-pixel image at radius 0.5
+reduced, info = mic(kspace, traj, tr_s=5.52e-3, matrix=227, n=4)
+print(info["kept"])          # physical channels kept, best first
 ```
 
-| Parameter | Default | Meaning |
+```bash
+python MIC.py                # synthetic scan, with and without a channel with RF spikes
+```
+
+Requirements: numpy.
+
+## How it works
+
+1. **k-space centre.** Every arm passes through k = 0 (spiral-out, radial, or a
+   Cartesian centre line). The samples within 2 k-space steps of the centre are
+   averaged per acquisition: one complex value per coil per TR, the coil-weighted
+   integral of the image.
+2. **Static part removed.** A linear trend is removed from every arm index, so
+   the pattern that repeats with the arm order (1 / (n_arms TR) and harmonics)
+   and slow drift go away.
+3. **Motion band.** The spectrum between 1.5 and 10 Hz (articulation) is
+   kept. For another application, set `band` to the motion of
+   interest, or `None` for the whole spectrum.
+4. **Coherent power.** Every coil sees the same motion with its own sensitivity
+   and gain, so its spectrum can be predicted from the other coils. The score is
+   the in-band power the other coils explain, fitted on the even frequency bins
+   and evaluated on the odd ones, and the reverse. Noise and single-channel artefacts (RF spikes, phase or gain
+   instability, drift, an interference tone) are not shared, so they do not count.
+5. **Selection.** The n coils with the highest score are kept.
+
+## What changed from v1, and why
+
+| v1 | Problem | Now |
 |---|---|---|
-| `top_k` | `None` | number of channels to keep; `None` means automatic selection |
-| `percentile_threshold` | 70 | percentile of the motion score used in automatic mode |
-| `n_components` | all | number of principal components used for the score |
-| `central_fraction` | 1.0 | fraction of central k-space samples to use |
-| `exclude_initial_fraction` | 0.2 | fraction of initial repetitions to drop (transient, before steady state) |
-| `plot_flag` | `False` | plot the scores and the correlations |
-
-`result` also contains the magnitude-PCA scores (`coil_activity_mag`,
-`mobile_coils_mag`) for comparison. The paper uses the phase.
-
-Requirements: `numpy`, `scikit-learn`, `matplotlib`, `seaborn` (`pip install -r requirements.txt`).
+| PCA on the wrapped phase of every k-space sample | Away from the centre the whitened signal is at the noise level, so its phase is close to uniform and its variance is the same for every coil. The rows also mix variance across k-space (encoding) with variance in time. | The complex signal at the k-space centre only, analysed as a time series |
+| Score = sum of the absolute PCA loadings over all components | With all components the loadings are orthogonal and every column has unit norm, so the score measures how spread a coil is over the components, not how much it moves | Score = power in the motion band that the rest of the array also sees |
+| Top-k by correlation with the top coil | The correlation of orthogonal loadings depends on the arbitrary sign of each component | No reference coil and no correlation step |
+| No frequency information | Drift, breathing and noise all counted as motion | Per-arm detrend and an explicit motion band |
+| No protection against a spurious channel | A channel with a large private artefact could win | Out-of-sample coherence: a private artefact cannot be predicted from the other coils |
 
 ## Citation
-If you use MIC, please cite the ISMRM 2026 abstract:
 
 > da Mota Alves de Castro N, Leitão D, Maier A, Hutter J, Perez-Toro PA. *MIC: Automatic Motion-Informed Coil Selection For Speech Real-Time MRI.*
 > Proceedings of the 2026 ISMRM-ISMRT Annual Meeting & Exhibition, Cape Town, South Africa. Program #468-06-015.
 
-A full journal paper (Alves de Castro, Liu, Hasan, Leitão, Maier, Hutter, Pérez-Toro,
-*A motion-informed coil selection framework for speech MRI*) is under review;
-its reference will be added here once it is published.
+The journal paper is under revision. Its reference will be added here once it is published.
 
 ## Licence
+
 MIT. Questions and collaborations: nyvenn.castro@fau.de
